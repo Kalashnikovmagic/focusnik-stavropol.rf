@@ -21,10 +21,55 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - name: Check out the site snapshot for this domain
+        uses: actions/checkout@v4
         with:
-          path: .
-      - id: deployment
+          repository: Kalashnikovmagic/Kalashnikov-magic.ru
+          ref: 7bca97f4262ac36ddea7a7d0422c1ff339ba9811
+          path: published-site
+          persist-credentials: false
+
+      - name: Set domain metadata and preserve existing booking links
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd published-site
+          rm -rf .git .github
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          
+          host = 'xn----8sbgvjbkkhhallheqkp3o.xn--p1ai'
+          previous = 'kalashnikov-magic.ru'
+          root = Path('.')
+          assert (root / 'CNAME').read_text().strip() == previous
+          (root / 'CNAME').write_text(host + '\n')
+          for name in ('index.html', 'privacy.html'):
+              path = root / name
+              raw = path.read_text().replace('https://' + previous, 'https://' + host)
+              raw = raw.replace('https://фокусник-ставрополь.рф', 'https://' + host)
+              raw = raw.replace('https://kalashnikov.magic', 'https://' + host)
+              raw = raw.replace('__ASSET_VERSION__', os.environ['GITHUB_SHA'])
+              if name == 'index.html':
+                  assert raw.count('<head>') == 1 and raw.count('id="scene8"') == 1
+                  raw = raw.replace('<head>', '<head>\n<link rel="canonical" href="https://' + host + '/">\n<script>if(location.hash==="#book"){history.replaceState(null,"",location.pathname+location.search+"#scene8");}</script>', 1)
+              else:
+                  raw = raw.replace('</title>', '</title>\n<link rel="canonical" href="https://' + host + '/privacy.html">', 1)
+              path.write_text(raw)
+          (root / 'robots.txt').write_text('User-agent: *\nAllow: /\n\nSitemap: https://' + host + '/sitemap.xml\n')
+          (root / 'sitemap.xml').write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + ''.join('  <url><loc>https://' + host + route + '</loc></url>\n' for route in ('/', '/privacy.html')) + '</urlset>\n')
+          PY
+          test -s index.html
+          test -s privacy.html
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: published-site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
         uses: actions/deploy-pages@v4
